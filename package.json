@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-brave-cdp",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "DSH tools that drive your running Brave browser over the Chrome DevTools Protocol",
   "type": "module",
   "main": "lib/index.js",

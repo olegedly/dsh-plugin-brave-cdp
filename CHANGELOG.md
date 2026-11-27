@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.1
+
+- Fix "the tab the user is looking at". The persisted current-tab id was trusted
+  before the browser was asked, so after the user switched tabs every later call
+  kept acting on the stale one (and `brave_tabs` marked the stale one with `*`).
+  The id is now only a hint: it is probed first, then the other tabs are probed in
+  parallel and the visible (focused) one wins. Falls back to the hint only when
+  every tab reports hidden, as in a minimized window.
+- `brave_tabs list` and `status --json` report the same probe-derived current tab.
+
 ## 0.2.0
 
 First public release.

@@ -31,7 +31,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 
-const VERSION = '1.0.0';
+const VERSION = '1.0.1';
 const HOST = process.env.BRAVE_CDP_HOST || '127.0.0.1';
 let PORT = Number(process.env.BRAVE_CDP_PORT || 9222);
 let BASE = `http://${HOST}:${PORT}`;
@@ -181,39 +181,84 @@ function pickTarget(targets, sel) {
   throw new Error(`no tab matching "${raw}"`);
 }
 
-/** The tab the user is looking at: visibilityState is only "visible" for it. */
+/**
+ * Ask one tab whether it is the one on screen.
+ *
+ * `document.visibilityState` is "visible" only for the selected tab of a window
+ * that is not minimized, and `document.hasFocus()` narrows that to the window
+ * with keyboard focus, which disambiguates several Brave windows.
+ */
+async function probeTab(t) {
+  let c;
+  try {
+    c = await new Cdp(t.webSocketDebuggerUrl).open();
+    const r = await c.send('Runtime.evaluate', {
+      expression: 'JSON.stringify([document.visibilityState, document.hasFocus()])',
+      returnByValue: true,
+    }, 2000);
+    const raw = r && r.result && r.result.value;
+    if (!raw) return { t, visible: false, focused: false };
+    const [visibility, focused] = JSON.parse(raw);
+    return { t, visible: visibility === 'visible', focused: focused === true };
+  } catch {
+    return { t, visible: false, focused: false };
+  } finally {
+    if (c) c.close();
+  }
+}
+
+/** Probe a set of tabs in parallel; the focused visible one wins, else the first visible. */
 async function probeVisible(targets) {
-  const results = await Promise.all(targets.map(async (t) => {
-    let c;
-    try {
-      c = await new Cdp(t.webSocketDebuggerUrl).open();
-      const r = await c.send('Runtime.evaluate', { expression: 'document.visibilityState', returnByValue: true }, 3000);
-      return { t, state: r.result && r.result.value };
-    } catch {
-      return { t, state: null };
-    } finally {
-      if (c) c.close();
+  if (!targets.length) return null;
+  const results = await Promise.all(targets.map(probeTab));
+  const visible = results.filter((r) => r.visible);
+  if (!visible.length) return null;
+  return (visible.find((r) => r.focused) || visible[0]).t;
+}
+
+/**
+ * The tab a call with no explicit selector acts on.
+ *
+ * The persisted id is only a hint. The user switches tabs in the browser and
+ * that updates nothing on our side, so every resolution asks the browser which
+ * tab is actually visible. The hint is probed first because "same tab as last
+ * time" is the common case and costs one probe; if it is no longer visible the
+ * rest are probed in parallel. The hint survives only as a fallback for a
+ * minimized window, where Chromium reports every tab as hidden.
+ */
+async function resolveCurrent(targets) {
+  const st = readState();
+  const remembered = st.current ? targets.find((t) => t.id === st.current) : null;
+  if (remembered) {
+    const probe = await probeTab(remembered);
+    if (probe.visible && (probe.focused || targets.length === 1)) return remembered;
+    const visible = await probeVisible(targets.filter((t) => t.id !== remembered.id));
+    if (visible) {
+      writeState({ current: visible.id });
+      return visible;
     }
-  }));
-  const hit = results.find((r) => r.state === 'visible');
-  return hit ? hit.t : null;
+    if (probe.visible) return remembered;
+  } else {
+    const visible = await probeVisible(targets);
+    if (visible) {
+      writeState({ current: visible.id });
+      return visible;
+    }
+  }
+  const pick = remembered || targets[0];
+  if (pick) writeState({ current: pick.id });
+  return pick;
 }
 
 async function resolveTarget(sel) {
   const targets = await listTargets();
   if (!targets.length) throw new Error('Brave exposes no page targets');
   if (sel) {
-    const t = pickTarget(targets, sel);
-    writeState({ current: t.id });
-    return t;
+    // An explicit selector is about this call, not about what the user is looking
+    // at, so it does not touch the hint used by the next selector-less call.
+    return pickTarget(targets, sel);
   }
-  const st = readState();
-  const remembered = st.current && targets.find((t) => t.id === st.current);
-  if (remembered) return remembered;
-  const visible = await probeVisible(targets);
-  const pick = visible || targets[0];
-  writeState({ current: pick.id });
-  return pick;
+  return resolveCurrent(targets);
 }
 
 async function attach(sel) {
@@ -468,13 +513,12 @@ async function cmdStatus(argv, flags) {
     return;
   }
   const targets = await listTargets();
-  const st = readState();
-  const cur = targets.find((t) => t.id === st.current);
+  const cur = await resolveCurrent(targets);
   if (flags.json) {
     console.log(JSON.stringify({
       endpoint: BASE, up: true, browser: version.Browser, protocol: version['Protocol-Version'],
       webSocketDebuggerUrl: version.webSocketDebuggerUrl,
-      tabs: targets.map((t, i) => ({ index: i + 1, id: t.id, title: t.title, url: t.url, current: t.id === st.current })),
+      tabs: targets.map((t, i) => ({ index: i + 1, id: t.id, title: t.title, url: t.url, current: cur ? t.id === cur.id : false })),
     }, null, 2));
     return;
   }
@@ -488,8 +532,8 @@ async function cmdTabs(argv, flags) {
   const sub = argv[0] || 'list';
   if (sub === 'list') {
     const targets = await listTargets();
-    const st = readState();
-    printTabs(targets, st.current, flags);
+    const cur = await resolveCurrent(targets);
+    printTabs(targets, cur && cur.id, flags);
     return;
   }
   if (sub === 'new') {
