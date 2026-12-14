@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2
+
+- Declare compatibility with dsh 0.3: the `@deepseek-ai/dsh-tools` peer range
+  moves from `^0.2.0-rc.2` to `^0.3.0-rc.2`. `defineTool` and `ctx.tools.register`
+  are unchanged in 0.3.0-rc.2, so the tool definitions work as-is; without the
+  new range dsh 0.3.0-rc.2 refuses to load the bundle as incompatible.
+
 ## 0.2.1
 
 - Fix "the tab the user is looking at". The persisted current-tab id was trusted

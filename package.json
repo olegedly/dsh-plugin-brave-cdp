@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-brave-cdp",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "DSH tools that drive your running Brave browser over the Chrome DevTools Protocol",
   "type": "module",
   "main": "lib/index.js",
@@ -48,7 +48,7 @@
     "test": "node --test test/*.test.mjs"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-tools": "^0.2.0-rc.2",
+    "@deepseek-ai/dsh-tools": "^0.3.0-rc.2",
     "@deepseek-ai/schemastery": "^3.0.0"
   },
   "engines": {
